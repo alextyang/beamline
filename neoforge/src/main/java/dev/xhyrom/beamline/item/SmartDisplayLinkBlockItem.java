@@ -28,11 +28,9 @@ public class SmartDisplayLinkBlockItem extends MultipleClickToLinkBlockItem {
         final Level world = Minecraft.getInstance().level;
         assert world != null;
 
-        final DisplayTarget target = DisplayTarget.get(world, pos);
-        if (target != null)
-            return target.getMultiblockBounds(world, pos);
-
-        return super.getSelectionBounds(pos);
+        return BeamlinePositioning.resolveDisplayTarget(world, pos)
+                .map(resolved -> resolved.target().getMultiblockBounds(world, resolved.pos()))
+                .orElseGet(() -> super.getSelectionBounds(pos));
     }
 
     @Override
@@ -48,15 +46,22 @@ public class SmartDisplayLinkBlockItem extends MultipleClickToLinkBlockItem {
     protected boolean arePositionsEquivalent(BlockPos posA, BlockPos posB, Level level) {
         if (posA.equals(posB)) return true;
 
-        DisplayTarget targetA = DisplayTarget.get(level, posA);
-        DisplayTarget targetB = DisplayTarget.get(level, posB);
+        var targetA = BeamlinePositioning.resolveDisplayTarget(level, posA);
+        var targetB = BeamlinePositioning.resolveDisplayTarget(level, posB);
 
-        if (targetA == null || targetB == null) return false;
+        if (targetA.isEmpty() || targetB.isEmpty()) return false;
 
-        AABB boundsA = targetA.getMultiblockBounds(level, posA);
-        AABB boundsB = targetB.getMultiblockBounds(level, posB);
+        AABB boundsA = targetA.get().target().getMultiblockBounds(level, targetA.get().pos());
+        AABB boundsB = targetB.get().target().getMultiblockBounds(level, targetB.get().pos());
 
         return boundsA.intersects(boundsB);
+    }
+
+    @Override
+    protected BlockPos resolveSelectionTarget(Level level, BlockPos pos) {
+        return BeamlinePositioning.resolveDisplayTarget(level, pos)
+                .map(BeamlinePositioning.ResolvedDisplayTarget::pos)
+                .orElse(pos);
     }
 
     @Override
@@ -110,6 +115,6 @@ public class SmartDisplayLinkBlockItem extends MultipleClickToLinkBlockItem {
 
     @Override
     public boolean isValidTarget(LevelAccessor level, BlockPos pos) {
-        return DisplayTarget.get(level, pos) != null;
+        return BeamlinePositioning.resolveDisplayTarget(level, pos).isPresent();
     }
 }

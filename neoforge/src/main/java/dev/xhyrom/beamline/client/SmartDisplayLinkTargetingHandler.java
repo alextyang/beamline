@@ -1,6 +1,5 @@
 package dev.xhyrom.beamline.client;
 
-import com.simibubi.create.api.behaviour.display.DisplayTarget;
 import dev.xhyrom.beamline.BeamlineMod;
 import dev.xhyrom.beamline.network.SmartDisplayLinkEditPacket;
 import dev.xhyrom.beamline.util.BeamlinePositioning;
@@ -83,14 +82,14 @@ public class SmartDisplayLinkTargetingHandler {
         if (hovered == null)
             return;
 
-        DisplayTarget target = DisplayTarget.get(level, hovered);
-        if (target == null)
+        var resolvedTarget = BeamlinePositioning.resolveDisplayTarget(level, hovered);
+        if (resolvedTarget.isEmpty())
             return;
 
         if (!BeamlinePositioning.isWithinDisplayLinkRange(level, activeLinkPos, hovered))
             return;
 
-        AABB bounds = target.getMultiblockBounds(level, hovered);
+        AABB bounds = resolvedTarget.get().target().getMultiblockBounds(level, resolvedTarget.get().pos());
         Outliner.getInstance().showAABB("beamline_add_target", bounds)
                 .colored(0x38b764)
                 .lineWidth(1 / 16f);
@@ -111,7 +110,8 @@ public class SmartDisplayLinkTargetingHandler {
 
         BlockPos targetPos = event.getPos();
         Level level = event.getLevel();
-        if (DisplayTarget.get(level, targetPos) == null) {
+        var resolvedTarget = BeamlinePositioning.resolveDisplayTarget(level, targetPos);
+        if (resolvedTarget.isEmpty()) {
             exit("smart_display_link.add_mode.cancel");
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
@@ -125,7 +125,7 @@ public class SmartDisplayLinkTargetingHandler {
             return;
         }
 
-        CatnipServices.NETWORK.sendToServer(SmartDisplayLinkEditPacket.addTarget(activeLinkPos, targetPos, level.dimension().location()));
+        CatnipServices.NETWORK.sendToServer(SmartDisplayLinkEditPacket.addTarget(activeLinkPos, resolvedTarget.get().pos(), level.dimension().location()));
         player.displayClientMessage(BeamlineLang.translateDirect("smart_display_link.add_mode.added").withStyle(ChatFormatting.GREEN), true);
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);

@@ -1,11 +1,13 @@
 {
   "required": true,
   "package": "dev.xhyrom.beamline.mixin",
+  "plugin": "dev.xhyrom.beamline.mixin.BeamlineMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "minVersion": "0.8",
   "client": [],
   "mixins": [
-    "DisplayLinkBlockMixin"
+    "DisplayLinkBlockMixin",
+    "compat.sable.SmartDisplayLinkBlockSableAssemblyMixin"
   ],
   "injectors": {
     "defaultRequire": 1

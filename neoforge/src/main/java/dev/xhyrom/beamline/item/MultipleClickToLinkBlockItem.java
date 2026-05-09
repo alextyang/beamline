@@ -108,9 +108,10 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
         ResourceLocation currentDim = level.dimension().location();
 
         if (isValidTarget(level, clickedPos)) {
+            BlockPos selectedPos = resolveSelectionTarget(level, clickedPos);
             if (level.isClientSide) return InteractionResult.SUCCESS;
 
-            if (isPositionSelected(stack, clickedPos, level)) {
+            if (isPositionSelected(stack, selectedPos, level)) {
                 player.displayClientMessage(BeamlineLang.translate(msgKey + ".already_selected").style(ChatFormatting.RED).component(), true);
                 return InteractionResult.FAIL;
             }
@@ -120,7 +121,7 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
                 return InteractionResult.FAIL;
             }
 
-            addSelection(stack, clickedPos, currentDim);
+            addSelection(stack, selectedPos, currentDim);
             int count = getSelectionCount(stack);
 
             player.displayClientMessage(BeamlineLang.translateDirect(msgKey + ".set").append(" (#" + count + ")"), true);
@@ -153,7 +154,10 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
             CompoundTag linkTag = new CompoundTag();
             linkTag.put("TargetOffset", NbtUtils.writeBlockPos(sel.pos.subtract(placedPos)));
             linkTag.putString("TargetDimension", sel.dim.toString());
-            SmartDisplayLinkTargetRef.write(linkTag, sel.dim, sel.pos, DisplayTarget.get(level, sel.pos));
+            DisplayTarget target = BeamlinePositioning.resolveDisplayTarget(level, sel.pos)
+                    .map(BeamlinePositioning.ResolvedDisplayTarget::target)
+                    .orElse(null);
+            SmartDisplayLinkTargetRef.write(linkTag, level, sel.dim, sel.pos, target);
             linksList.add(linkTag);
         }
 
@@ -208,6 +212,10 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
 
     protected int addLinksToExisting(BlockEntity be, List<LinkData> selections, Level level) {
         return 0;
+    }
+
+    protected BlockPos resolveSelectionTarget(Level level, BlockPos pos) {
+        return pos;
     }
 
     protected boolean isPositionSelected(ItemStack stack, BlockPos pos, Level level) {

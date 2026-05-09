@@ -27,6 +27,7 @@ unimined.minecraft {
 
 repositories {
     maven("https://jitpack.io")
+    maven("https://maven.ryanhcode.dev/releases")
     unimined.neoForgedMaven()
     unimined.modrinthMaven()
 }
@@ -37,6 +38,7 @@ dependencies {
     compileOnly("dev.engine-room.flywheel:flywheel-neoforge-api-${minecraftVersion}:${property("flywheel_version")}")
     compileOnly("dev.engine-room.flywheel:flywheel-neoforge-${minecraftVersion}:${property("flywheel_version")}")
     compileOnly("com.tterrag.registrate:Registrate:${property("registrate_version")}")
+    compileOnly("dev.ryanhcode.sable:sable-common-${minecraftVersion}:1.2.2") { isTransitive = false }
 
     implementation(project(":common"))
     shadowBundle(project(":common"))
