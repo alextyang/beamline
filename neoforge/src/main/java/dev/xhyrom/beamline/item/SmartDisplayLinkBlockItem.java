@@ -3,17 +3,16 @@ package dev.xhyrom.beamline.item;
 import com.simibubi.create.api.behaviour.display.DisplayTarget;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 import dev.xhyrom.beamline.block.entity.SmartDisplayLinkBlockEntity;
+import dev.xhyrom.beamline.util.BeamlinePositioning;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
@@ -78,11 +77,13 @@ public class SmartDisplayLinkBlockItem extends MultipleClickToLinkBlockItem {
                 continue;
 
             BlockPos newTargetPos = sel.pos();
+            if (!BeamlinePositioning.isWithinDisplayLinkRange(level, bePos, newTargetPos))
+                continue;
 
             boolean alreadyExists = linkBe.connections.stream().anyMatch(conn -> {
                 if (conn.targetDimension() != null && !sel.dim().equals(conn.targetDimension()))
                     return false;
-                BlockPos existingTargetPos = bePos.offset(conn.targetOffset());
+                BlockPos existingTargetPos = linkBe.resolveTargetPosition(conn);
                 return arePositionsEquivalent(newTargetPos, existingTargetPos, level);
             });
 

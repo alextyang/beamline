@@ -1,8 +1,11 @@
 package dev.xhyrom.beamline.item;
 
+import com.simibubi.create.api.behaviour.display.DisplayTarget;
 import com.simibubi.create.foundation.block.IBE;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
+import dev.xhyrom.beamline.util.BeamlinePositioning;
 import dev.xhyrom.beamline.util.BeamlineLang;
+import dev.xhyrom.beamline.util.SmartDisplayLinkTargetRef;
 import net.createmod.catnip.outliner.Outliner;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -137,7 +140,7 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
         List<LinkData> selections = getSelections(stack);
 
         for (LinkData sel : selections) {
-            if (maxDist != -1 && !sel.pos.closerThan(placedPos, maxDist)) {
+            if (!BeamlinePositioning.isWithinRange(level, placedPos, sel.pos, maxDist)) {
                 player.displayClientMessage(BeamlineLang.translateDirect(msgKey + ".too_far").withStyle(ChatFormatting.RED), true);
                 return InteractionResult.FAIL;
             }
@@ -150,6 +153,7 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
             CompoundTag linkTag = new CompoundTag();
             linkTag.put("TargetOffset", NbtUtils.writeBlockPos(sel.pos.subtract(placedPos)));
             linkTag.putString("TargetDimension", sel.dim.toString());
+            SmartDisplayLinkTargetRef.write(linkTag, sel.dim, sel.pos, DisplayTarget.get(level, sel.pos));
             linksList.add(linkTag);
         }
 
@@ -195,7 +199,8 @@ public abstract class MultipleClickToLinkBlockItem extends BlockItem {
             if (t instanceof CompoundTag ct) {
                 BlockPos p = NbtUtils.readBlockPos(ct, "Pos").orElse(BlockPos.ZERO);
                 ResourceLocation d = ResourceLocation.tryParse(ct.getString("Dim"));
-                results.add(new LinkData(p, d));
+                if (d != null)
+                    results.add(new LinkData(p, d));
             }
         }
         return results;

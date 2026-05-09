@@ -13,7 +13,9 @@ import com.simibubi.create.content.redstone.displayLink.LinkWithBulbBlockEntity;
 import com.simibubi.create.foundation.advancement.AllAdvancements;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.xhyrom.beamline.block.SmartDisplayLinkBlock;
+import dev.xhyrom.beamline.util.BeamlinePositioning;
 import dev.xhyrom.beamline.util.SmartDisplayLinkContext;
+import dev.xhyrom.beamline.util.SmartDisplayLinkTargetRef;
 import lombok.Getter;
 import lombok.Setter;
 import net.createmod.catnip.math.VecHelper;
@@ -35,6 +37,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity implements TransformableBlockEntity, ClipboardCloneable {
     private static final int MAX_HISTORY = 8;
@@ -159,6 +162,10 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
 
 
     public BlockPos targetPosition(final LinkConnection connection) {
+        return resolveTargetPosition(connection);
+    }
+
+    public BlockPos resolveTargetPosition(final LinkConnection connection) {
         return worldPosition.offset(connection.targetOffset);
     }
 
@@ -207,10 +214,10 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
         if (level == null || !targetDimension.equals(level.dimension().location()))
             return false;
 
-        if (!level.isLoaded(targetPos) || DisplayTarget.get(level, targetPos) == null)
+        if (!isValidDisplayTarget(targetPos))
             return false;
 
-        if (connections.stream().anyMatch(conn -> targetDimension.equals(readConnectionDimension(conn)) && isSameTarget(targetPosition(conn), targetPos)))
+        if (connections.stream().anyMatch(conn -> targetDimension.equals(readConnectionDimension(conn)) && isSameTarget(resolveTargetPosition(conn), targetPos)))
             return false;
 
         pushHistory();
@@ -240,12 +247,17 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
                 continue;
 
             ResourceLocation targetDimension = readTargetDimension(connectionTag);
-            BlockPos targetPos = resolveClipboardTarget(connectionTag, targetDimension, currentDimension);
-            if (!level.isLoaded(targetPos) || DisplayTarget.get(level, targetPos) == null)
+            Optional<BlockPos> resolvedTarget = resolveClipboardTarget(connectionTag, targetDimension, currentDimension);
+            if (resolvedTarget.isEmpty())
                 continue;
 
-            boolean duplicate = connections.stream().anyMatch(conn -> currentDimension.equals(readConnectionDimension(conn)) && isSameTarget(targetPosition(conn), targetPos))
-                    || additions.stream().anyMatch(conn -> currentDimension.equals(readConnectionDimension(conn)) && isSameTarget(targetPosition(conn), targetPos));
+            BlockPos targetPos = resolvedTarget.get();
+            DisplayTarget target = DisplayTarget.get(level, targetPos);
+            if (target == null || !targetTypeMatches(connectionTag, target))
+                continue;
+
+            boolean duplicate = connections.stream().anyMatch(conn -> currentDimension.equals(readConnectionDimension(conn)) && isSameTarget(resolveTargetPosition(conn), targetPos))
+                    || additions.stream().anyMatch(conn -> currentDimension.equals(readConnectionDimension(conn)) && isSameTarget(resolveTargetPosition(conn), targetPos));
             if (duplicate)
                 continue;
 
@@ -264,7 +276,7 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
                     connectionTag.contains("Name") ? connectionTag.getString("Name") : null,
                     targetPos.subtract(worldPosition),
                     currentDimension,
-                    null,
+                    target,
                     source,
                     sourceConfig,
                     connectionTag.getInt("TargetLine")
@@ -313,10 +325,14 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
             CompoundTag connectionTag = new CompoundTag();
 
             connectionTag.put("TargetOffset", NbtUtils.writeBlockPos(conn.targetOffset));
-            if (includeAbsoluteTargets)
-                connectionTag.put("TargetPos", NbtUtils.writeBlockPos(targetPosition(conn)));
-            if (conn.targetDimension != null)
-                connectionTag.putString("TargetDimension", conn.targetDimension.toString());
+            ResourceLocation targetDimension = readConnectionDimension(conn);
+            BlockPos targetPos = resolveTargetPosition(conn);
+            if (includeAbsoluteTargets) {
+                connectionTag.put("TargetPos", NbtUtils.writeBlockPos(targetPos));
+                SmartDisplayLinkTargetRef.write(connectionTag, targetDimension, targetPos, getTargetAt(targetPos, conn.target));
+            }
+            if (targetDimension != null)
+                connectionTag.putString("TargetDimension", targetDimension.toString());
             connectionTag.putInt("TargetLine", conn.targetLine);
 
             if (clientPacket && conn.target != null) {
@@ -343,8 +359,6 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
     }
 
     private void readConnections(ListTag list, boolean clientPacket) {
-        ResourceLocation currentDimension = level == null ? null : level.dimension().location();
-
         for (Tag t : list) {
             if (!(t instanceof CompoundTag connectionTag))
                 continue;
@@ -379,28 +393,63 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
     }
 
     private static @Nullable ResourceLocation readTargetDimension(CompoundTag tag) {
-        if (tag.contains("TargetDimension")) {
-            ResourceLocation parsed = ResourceLocation.tryParse(tag.getString("TargetDimension"));
-            if (parsed != null)
-                return parsed;
-        }
-        return null;
+        return SmartDisplayLinkTargetRef.readDimension(tag).orElse(null);
     }
 
-    private BlockPos resolveClipboardTarget(CompoundTag tag, @Nullable ResourceLocation targetDimension, ResourceLocation currentDimension) {
-        if (targetDimension == null || targetDimension.equals(currentDimension)) {
-            BlockPos absoluteTarget = NbtUtils.readBlockPos(tag, "TargetPos").orElse(null);
-            if (absoluteTarget != null && level != null && level.isLoaded(absoluteTarget) && DisplayTarget.get(level, absoluteTarget) != null)
+    private Optional<BlockPos> resolveClipboardTarget(CompoundTag tag, @Nullable ResourceLocation targetDimension, ResourceLocation currentDimension) {
+        if (SmartDisplayLinkTargetRef.hasExplicitDimension(tag)) {
+            if (!currentDimension.equals(targetDimension))
+                return Optional.empty();
+
+            Optional<BlockPos> absoluteTarget = SmartDisplayLinkTargetRef.readTargetPos(tag);
+            if (absoluteTarget.isPresent() && isValidDisplayTarget(absoluteTarget.get()))
                 return absoluteTarget;
+
+            return Optional.empty();
         }
 
-        return worldPosition.offset(NbtUtils.readBlockPos(tag, "TargetOffset").orElse(BlockPos.ZERO));
+        Optional<BlockPos> legacyOffset = NbtUtils.readBlockPos(tag, "TargetOffset");
+        if (legacyOffset.isPresent()) {
+            BlockPos relativeTarget = worldPosition.offset(legacyOffset.get());
+            if (isValidDisplayTarget(relativeTarget))
+                return Optional.of(relativeTarget);
+        }
+
+        Optional<BlockPos> absoluteTarget = SmartDisplayLinkTargetRef.readTargetPos(tag);
+        if (absoluteTarget.isPresent() && isValidDisplayTarget(absoluteTarget.get()))
+            return absoluteTarget;
+
+        return Optional.empty();
     }
 
     private @Nullable ResourceLocation readConnectionDimension(LinkConnection connection) {
         if (connection.targetDimension != null)
             return connection.targetDimension;
         return level == null ? null : level.dimension().location();
+    }
+
+    private boolean isValidDisplayTarget(BlockPos targetPos) {
+        return level != null
+                && level.isLoaded(targetPos)
+                && DisplayTarget.get(level, targetPos) != null
+                && BeamlinePositioning.isWithinDisplayLinkRange(level, worldPosition, targetPos);
+    }
+
+    private boolean targetTypeMatches(CompoundTag tag, DisplayTarget target) {
+        Optional<ResourceLocation> copiedTargetType = SmartDisplayLinkTargetRef.readTargetType(tag);
+        if (copiedTargetType.isEmpty())
+            return true;
+
+        ResourceLocation targetType = CreateBuiltInRegistries.DISPLAY_TARGET.getKey(target);
+        return copiedTargetType.get().equals(targetType);
+    }
+
+    private @Nullable DisplayTarget getTargetAt(BlockPos targetPos, @Nullable DisplayTarget fallback) {
+        if (level == null || !level.isLoaded(targetPos))
+            return fallback;
+
+        DisplayTarget target = DisplayTarget.get(level, targetPos);
+        return target == null ? fallback : target;
     }
 
     private void pushHistory() {

@@ -30,7 +30,7 @@ public class SmartDisplayLinkContext extends DisplayLinkContext {
     }
 
     public BlockPos getTargetPos() {
-        return smartDisplayLinkBlockEntity.targetPosition(connection);
+        return smartDisplayLinkBlockEntity.resolveTargetPosition(connection);
     }
 
     public CompoundTag sourceConfig() {

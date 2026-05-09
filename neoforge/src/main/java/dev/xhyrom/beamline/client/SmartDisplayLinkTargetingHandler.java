@@ -3,6 +3,7 @@ package dev.xhyrom.beamline.client;
 import com.simibubi.create.api.behaviour.display.DisplayTarget;
 import dev.xhyrom.beamline.BeamlineMod;
 import dev.xhyrom.beamline.network.SmartDisplayLinkEditPacket;
+import dev.xhyrom.beamline.util.BeamlinePositioning;
 import dev.xhyrom.beamline.util.BeamlineLang;
 import net.createmod.catnip.outliner.Outliner;
 import net.createmod.catnip.platform.CatnipServices;
@@ -71,6 +72,11 @@ public class SmartDisplayLinkTargetingHandler {
             return;
         }
 
+        if (!level.isLoaded(activeLinkPos)) {
+            exit("smart_display_link.add_mode.cancel");
+            return;
+        }
+
         player.displayClientMessage(BeamlineLang.translateDirect("smart_display_link.add_mode.hint"), true);
 
         BlockPos hovered = hoveredTargetPos();
@@ -79,6 +85,9 @@ public class SmartDisplayLinkTargetingHandler {
 
         DisplayTarget target = DisplayTarget.get(level, hovered);
         if (target == null)
+            return;
+
+        if (!BeamlinePositioning.isWithinDisplayLinkRange(level, activeLinkPos, hovered))
             return;
 
         AABB bounds = target.getMultiblockBounds(level, hovered);
@@ -104,6 +113,13 @@ public class SmartDisplayLinkTargetingHandler {
         Level level = event.getLevel();
         if (DisplayTarget.get(level, targetPos) == null) {
             exit("smart_display_link.add_mode.cancel");
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            return;
+        }
+
+        if (!BeamlinePositioning.isWithinDisplayLinkRange(level, activeLinkPos, targetPos)) {
+            player.displayClientMessage(BeamlineLang.translateDirect("smart_display_link.too_far").withStyle(ChatFormatting.RED), true);
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             return;
