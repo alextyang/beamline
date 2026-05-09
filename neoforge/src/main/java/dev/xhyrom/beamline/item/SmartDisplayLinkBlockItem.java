@@ -74,9 +74,14 @@ public class SmartDisplayLinkBlockItem extends MultipleClickToLinkBlockItem {
         BlockPos bePos = linkBe.getBlockPos();
 
         for (LinkData sel : selections) {
+            if (!sel.dim().equals(level.dimension().location()))
+                continue;
+
             BlockPos newTargetPos = sel.pos();
 
             boolean alreadyExists = linkBe.connections.stream().anyMatch(conn -> {
+                if (conn.targetDimension() != null && !sel.dim().equals(conn.targetDimension()))
+                    return false;
                 BlockPos existingTargetPos = bePos.offset(conn.targetOffset());
                 return arePositionsEquivalent(newTargetPos, existingTargetPos, level);
             });
@@ -84,9 +89,13 @@ public class SmartDisplayLinkBlockItem extends MultipleClickToLinkBlockItem {
             if (alreadyExists)
                 continue;
 
+            if (count == 0)
+                linkBe.recordHistory();
+
             linkBe.connections.add(new SmartDisplayLinkBlockEntity.LinkConnection(
                     null,
                     newTargetPos.subtract(bePos),
+                    sel.dim(),
                     null,
                     null,
                     new CompoundTag(),

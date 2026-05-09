@@ -48,7 +48,11 @@ public class SmartDisplayLinkConfigurationPacket extends BlockEntityConfiguratio
 
     @Override
     protected void applySettings(ServerPlayer player, SmartDisplayLinkBlockEntity be) {
+        if (linkIndex < 0 || linkIndex >= be.connections.size())
+            return;
+
         final SmartDisplayLinkBlockEntity.LinkConnection connection = be.connections.get(linkIndex);
+        be.recordHistory();
 
         connection.targetLine(targetLine);
         customName.ifPresent(connection::name);

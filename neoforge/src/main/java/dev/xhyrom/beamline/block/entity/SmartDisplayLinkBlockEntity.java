@@ -5,6 +5,7 @@ import com.simibubi.create.api.behaviour.display.DisplayTarget;
 import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
 import com.simibubi.create.api.registry.CreateBuiltInRegistries;
 import com.simibubi.create.content.contraptions.StructureTransform;
+import com.simibubi.create.content.equipment.clipboard.ClipboardCloneable;
 import com.simibubi.create.content.logistics.factoryBoard.FactoryPanelPosition;
 import com.simibubi.create.content.logistics.factoryBoard.FactoryPanelSupportBehaviour;
 import com.simibubi.create.content.redstone.displayLink.DisplayLinkContext;
@@ -24,6 +25,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -34,8 +36,11 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity implements TransformableBlockEntity {
+public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity implements TransformableBlockEntity, ClipboardCloneable {
+    private static final int MAX_HISTORY = 8;
+
     public List<LinkConnection> connections = new ArrayList<>();
+    private final List<ListTag> history = new ArrayList<>();
 
     public FactoryPanelSupportBehaviour factoryPanelSupport;
 
@@ -157,6 +162,124 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
         return worldPosition.offset(connection.targetOffset);
     }
 
+    private boolean isSameTarget(BlockPos first, BlockPos second) {
+        if (level == null)
+            return first.equals(second);
+
+        if (first.equals(second))
+            return true;
+
+        DisplayTarget firstTarget = DisplayTarget.get(level, first);
+        DisplayTarget secondTarget = DisplayTarget.get(level, second);
+        if (firstTarget == null || secondTarget == null)
+            return false;
+
+        return firstTarget.getMultiblockBounds(level, first)
+                .intersects(secondTarget.getMultiblockBounds(level, second));
+    }
+
+    public boolean deleteConnection(int index) {
+        if (index < 0 || index >= connections.size())
+            return false;
+
+        pushHistory();
+        connections.remove(index);
+        notifyUpdate();
+        return true;
+    }
+
+    public void recordHistory() {
+        pushHistory();
+    }
+
+    public boolean restoreLastHistory() {
+        if (history.isEmpty())
+            return false;
+
+        ListTag snapshot = history.removeLast();
+        connections.clear();
+        readConnections(snapshot, false);
+        notifyUpdate();
+        return true;
+    }
+
+    public boolean addTarget(BlockPos targetPos, ResourceLocation targetDimension) {
+        if (level == null || !targetDimension.equals(level.dimension().location()))
+            return false;
+
+        if (!level.isLoaded(targetPos) || DisplayTarget.get(level, targetPos) == null)
+            return false;
+
+        if (connections.stream().anyMatch(conn -> targetDimension.equals(readConnectionDimension(conn)) && isSameTarget(targetPosition(conn), targetPos)))
+            return false;
+
+        pushHistory();
+        connections.add(new LinkConnection(
+                null,
+                targetPos.subtract(worldPosition),
+                targetDimension,
+                null,
+                null,
+                new CompoundTag(),
+                0
+        ));
+        notifyUpdate();
+        return true;
+    }
+
+    public int addConnectionsFromClipboard(ListTag copiedConnections) {
+        if (level == null || copiedConnections.isEmpty())
+            return 0;
+
+        List<LinkConnection> additions = new ArrayList<>();
+        List<DisplaySource> availableSources = DisplaySource.getAll(level, sourcePosition());
+        ResourceLocation currentDimension = level.dimension().location();
+
+        for (Tag tag : copiedConnections) {
+            if (!(tag instanceof CompoundTag connectionTag))
+                continue;
+
+            ResourceLocation targetDimension = readTargetDimension(connectionTag, currentDimension);
+            BlockPos targetPos = resolveClipboardTarget(connectionTag, targetDimension, currentDimension);
+            if (!level.isLoaded(targetPos) || DisplayTarget.get(level, targetPos) == null)
+                continue;
+
+            boolean duplicate = connections.stream().anyMatch(conn -> currentDimension.equals(readConnectionDimension(conn)) && isSameTarget(targetPosition(conn), targetPos))
+                    || additions.stream().anyMatch(conn -> currentDimension.equals(readConnectionDimension(conn)) && isSameTarget(targetPosition(conn), targetPos));
+            if (duplicate)
+                continue;
+
+            DisplaySource source = null;
+            CompoundTag sourceConfig = new CompoundTag();
+            if (connectionTag.contains("Source")) {
+                CompoundTag sourceTag = connectionTag.getCompound("Source");
+                source = DisplaySource.get(ResourceLocation.tryParse(sourceTag.getString("Id")));
+                if (source != null && availableSources.contains(source))
+                    sourceConfig = sourceTag.copy();
+                else
+                    source = null;
+            }
+
+            additions.add(new LinkConnection(
+                    connectionTag.contains("Name") ? connectionTag.getString("Name") : null,
+                    targetPos.subtract(worldPosition),
+                    currentDimension,
+                    null,
+                    source,
+                    sourceConfig,
+                    connectionTag.getInt("TargetLine")
+            ));
+        }
+
+        if (additions.isEmpty())
+            return 0;
+
+        pushHistory();
+        connections.addAll(additions);
+        notifyUpdate();
+        return additions.size();
+    }
+
     @Override
     public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
         super.writeSafe(tag, registries);
@@ -170,38 +293,7 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
     }
 
     private void writeGatheredData(CompoundTag tag, boolean clientPacket) {
-        ListTag list = new ListTag();
-
-        for (LinkConnection conn : connections) {
-            CompoundTag connectionTag = new CompoundTag();
-
-            connectionTag.put("TargetOffset", NbtUtils.writeBlockPos(conn.targetOffset));
-            connectionTag.putInt("TargetLine", conn.targetLine);
-
-            if (clientPacket && conn.target != null) {
-                ResourceLocation id = CreateBuiltInRegistries.DISPLAY_TARGET.getKey(conn.target);
-                if (id != null) {
-                    connectionTag.putString("TargetType", id.toString());
-                }
-            }
-
-            if (conn.source != null) {
-                CompoundTag sourceData = conn.sourceConfig.copy();
-                ResourceLocation id = CreateBuiltInRegistries.DISPLAY_SOURCE.getKey(conn.source);
-                if (id != null) {
-                    sourceData.putString("Id", id.toString());
-                }
-                connectionTag.put("Source", sourceData);
-            }
-
-            if (conn.name != null) {
-                connectionTag.putString("Name", conn.name);
-            }
-
-            list.add(connectionTag);
-        }
-
-        tag.put("LinkedSources", list);
+        tag.put("LinkedSources", writeConnections(clientPacket, false));
     }
 
     @Override
@@ -210,39 +302,137 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
 
         connections.clear();
 
-        if (tag.contains("LinkedSources")) {
-            ListTag list = tag.getList("LinkedSources", Tag.TAG_COMPOUND);
-            for (Tag t : list) {
-                if (t instanceof CompoundTag connectionTag) {
-                    BlockPos offset = NbtUtils.readBlockPos(connectionTag, "TargetOffset").orElse(BlockPos.ZERO);
+        if (tag.contains("LinkedSources"))
+            readConnections(tag.getList("LinkedSources", Tag.TAG_COMPOUND), clientPacket);
+    }
 
-                    DisplayTarget target = null;
-                    if (clientPacket && connectionTag.contains("TargetType")) {
-                        target = DisplayTarget.get(ResourceLocation.tryParse(connectionTag.getString("TargetType")));
-                    }
+    private ListTag writeConnections(boolean clientPacket, boolean includeAbsoluteTargets) {
+        ListTag list = new ListTag();
 
-                    DisplaySource source = null;
-                    CompoundTag sourceConfig = new CompoundTag();
+        for (LinkConnection conn : connections) {
+            CompoundTag connectionTag = new CompoundTag();
 
-                    if (connectionTag.contains("Source")) {
-                        CompoundTag sourceTag = connectionTag.getCompound("Source");
-                        source = DisplaySource.get(ResourceLocation.tryParse(sourceTag.getString("Id")));
+            connectionTag.put("TargetOffset", NbtUtils.writeBlockPos(conn.targetOffset));
+            if (includeAbsoluteTargets)
+                connectionTag.put("TargetPos", NbtUtils.writeBlockPos(targetPosition(conn)));
+            if (conn.targetDimension != null)
+                connectionTag.putString("TargetDimension", conn.targetDimension.toString());
+            connectionTag.putInt("TargetLine", conn.targetLine);
 
-                        if (source != null)
-                            sourceConfig = sourceTag.copy();
-                    }
-
-                    connections.add(new LinkConnection(
-                            connectionTag.contains("Name") ? connectionTag.getString("Name") : null,
-                            offset,
-                            target,
-                            source,
-                            sourceConfig,
-                            connectionTag.getInt("TargetLine")
-                    ));
-                }
+            if (clientPacket && conn.target != null) {
+                ResourceLocation id = CreateBuiltInRegistries.DISPLAY_TARGET.getKey(conn.target);
+                if (id != null)
+                    connectionTag.putString("TargetType", id.toString());
             }
+
+            if (conn.source != null) {
+                CompoundTag sourceData = conn.sourceConfig.copy();
+                ResourceLocation id = CreateBuiltInRegistries.DISPLAY_SOURCE.getKey(conn.source);
+                if (id != null)
+                    sourceData.putString("Id", id.toString());
+                connectionTag.put("Source", sourceData);
+            }
+
+            if (conn.name != null)
+                connectionTag.putString("Name", conn.name);
+
+            list.add(connectionTag);
         }
+
+        return list;
+    }
+
+    private void readConnections(ListTag list, boolean clientPacket) {
+        ResourceLocation currentDimension = level == null ? null : level.dimension().location();
+
+        for (Tag t : list) {
+            if (!(t instanceof CompoundTag connectionTag))
+                continue;
+
+            BlockPos offset = NbtUtils.readBlockPos(connectionTag, "TargetOffset").orElse(BlockPos.ZERO);
+            ResourceLocation targetDimension = readTargetDimension(connectionTag, currentDimension);
+
+            DisplayTarget target = null;
+            if (clientPacket && connectionTag.contains("TargetType"))
+                target = DisplayTarget.get(ResourceLocation.tryParse(connectionTag.getString("TargetType")));
+
+            DisplaySource source = null;
+            CompoundTag sourceConfig = new CompoundTag();
+            if (connectionTag.contains("Source")) {
+                CompoundTag sourceTag = connectionTag.getCompound("Source");
+                source = DisplaySource.get(ResourceLocation.tryParse(sourceTag.getString("Id")));
+
+                if (source != null)
+                    sourceConfig = sourceTag.copy();
+            }
+
+            connections.add(new LinkConnection(
+                    connectionTag.contains("Name") ? connectionTag.getString("Name") : null,
+                    offset,
+                    targetDimension,
+                    target,
+                    source,
+                    sourceConfig,
+                    connectionTag.getInt("TargetLine")
+            ));
+        }
+    }
+
+    private static ResourceLocation readTargetDimension(CompoundTag tag, @Nullable ResourceLocation fallback) {
+        if (tag.contains("TargetDimension")) {
+            ResourceLocation parsed = ResourceLocation.tryParse(tag.getString("TargetDimension"));
+            if (parsed != null)
+                return parsed;
+        }
+        return fallback == null ? ResourceLocation.withDefaultNamespace("overworld") : fallback;
+    }
+
+    private BlockPos resolveClipboardTarget(CompoundTag tag, ResourceLocation targetDimension, ResourceLocation currentDimension) {
+        if (targetDimension.equals(currentDimension)) {
+            BlockPos absoluteTarget = NbtUtils.readBlockPos(tag, "TargetPos").orElse(null);
+            if (absoluteTarget != null && level != null && level.isLoaded(absoluteTarget) && DisplayTarget.get(level, absoluteTarget) != null)
+                return absoluteTarget;
+        }
+
+        return worldPosition.offset(NbtUtils.readBlockPos(tag, "TargetOffset").orElse(BlockPos.ZERO));
+    }
+
+    private ResourceLocation readConnectionDimension(LinkConnection connection) {
+        if (connection.targetDimension != null)
+            return connection.targetDimension;
+        return level == null ? ResourceLocation.withDefaultNamespace("overworld") : level.dimension().location();
+    }
+
+    private void pushHistory() {
+        history.add(writeConnections(false, true));
+        while (history.size() > MAX_HISTORY)
+            history.removeFirst();
+    }
+
+    @Override
+    public String getClipboardKey() {
+        return "SmartDisplayLink";
+    }
+
+    @Override
+    public boolean writeToClipboard(@NotNull HolderLookup.Provider registries, CompoundTag tag, Direction side) {
+        if (connections.isEmpty())
+            return false;
+
+        tag.put("LinkedSources", writeConnections(false, true));
+        return true;
+    }
+
+    @Override
+    public boolean readFromClipboard(@NotNull HolderLookup.Provider registries, CompoundTag tag, Player player, Direction side, boolean simulate) {
+        if (!tag.contains("LinkedSources"))
+            return false;
+
+        if (simulate)
+            return !tag.getList("LinkedSources", Tag.TAG_COMPOUND).isEmpty();
+
+        int added = addConnectionsFromClipboard(tag.getList("LinkedSources", Tag.TAG_COMPOUND));
+        return added > 0;
     }
 
     private static final Vec3 bulbOffset = VecHelper.voxelSpace(11, 7, 5);
@@ -274,6 +464,7 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
     public static class LinkConnection {
         private @Nullable String name;
         private @NotNull BlockPos targetOffset;
+        private @Nullable ResourceLocation targetDimension;
         private @Nullable DisplayTarget target;
         private @Nullable DisplaySource source;
         private @NotNull CompoundTag sourceConfig;
@@ -281,8 +472,13 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
         private int refreshTicks;
 
         public LinkConnection(@Nullable String name, @NotNull BlockPos targetOffset, @Nullable DisplayTarget target, @Nullable DisplaySource source, @NotNull CompoundTag sourceConfig, int targetLine) {
+            this(name, targetOffset, null, target, source, sourceConfig, targetLine);
+        }
+
+        public LinkConnection(@Nullable String name, @NotNull BlockPos targetOffset, @Nullable ResourceLocation targetDimension, @Nullable DisplayTarget target, @Nullable DisplaySource source, @NotNull CompoundTag sourceConfig, int targetLine) {
             this.name = name;
             this.targetOffset = targetOffset;
+            this.targetDimension = targetDimension;
             this.target = target;
             this.source = source;
             this.sourceConfig = sourceConfig;

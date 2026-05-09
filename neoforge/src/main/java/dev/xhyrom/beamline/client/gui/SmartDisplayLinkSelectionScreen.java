@@ -5,6 +5,8 @@ import com.simibubi.create.foundation.gui.AllGuiTextures;
 import com.simibubi.create.foundation.gui.AllIcons;
 import com.simibubi.create.foundation.gui.widget.IconButton;
 import dev.xhyrom.beamline.block.entity.SmartDisplayLinkBlockEntity;
+import dev.xhyrom.beamline.client.SmartDisplayLinkTargetingHandler;
+import dev.xhyrom.beamline.network.SmartDisplayLinkEditPacket;
 import dev.xhyrom.beamline.registry.GuiTextures;
 import net.createmod.catnip.animation.LerpedFloat;
 import net.createmod.catnip.animation.LerpedFloat.Chaser;
@@ -12,6 +14,7 @@ import net.createmod.catnip.gui.AbstractSimiScreen;
 import net.createmod.catnip.gui.ScreenOpener;
 import net.createmod.catnip.gui.UIRenderHelper;
 import net.createmod.catnip.gui.element.GuiGameElement;
+import net.createmod.catnip.platform.CatnipServices;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -49,6 +52,19 @@ public class SmartDisplayLinkSelectionScreen extends AbstractSimiScreen {
         final IconButton confirmButton = new IconButton(guiLeft + background.getWidth() - 42, guiTop + background.getHeight() - 30, AllIcons.I_CONFIRM);
         confirmButton.withCallback(this::onClose);
         addRenderableWidget(confirmButton);
+
+        final IconButton historyButton = new IconButton(guiLeft + background.getWidth() - 84, guiTop + background.getHeight() - 30, AllIcons.I_CONFIG_RESET);
+        historyButton.withCallback(() -> CatnipServices.NETWORK.sendToServer(SmartDisplayLinkEditPacket.restoreLast(be.getBlockPos())));
+        historyButton.setToolTip(Component.translatable("create_beamline.screen.smart_display_link_selection.history"));
+        addRenderableWidget(historyButton);
+
+        final IconButton addButton = new IconButton(guiLeft + background.getWidth() - 63, guiTop + background.getHeight() - 30, AllIcons.I_ADD);
+        addButton.withCallback(() -> {
+            onClose();
+            SmartDisplayLinkTargetingHandler.start(be.getBlockPos());
+        });
+        addButton.setToolTip(Component.translatable("create_beamline.screen.smart_display_link_selection.add"));
+        addRenderableWidget(addButton);
     }
 
     @Override
@@ -137,6 +153,7 @@ public class SmartDisplayLinkSelectionScreen extends AbstractSimiScreen {
         int buttonX = x + width - 24;
         int buttonY = y + 4;
         double scrolledY = buttonY - scroll.getValue(0);
+        int deleteX = x + width - 45;
 
         AllIcons icon = AllIcons.I_CONFIG_OPEN;
         PoseStack ms = graphics.pose();
@@ -153,6 +170,16 @@ public class SmartDisplayLinkSelectionScreen extends AbstractSimiScreen {
 
         icon.render(graphics, 1, 1);
         ms.popPose();
+
+        ms.pushPose();
+        ms.translate(deleteX, buttonY, 0);
+        boolean deleteHovered = mouseX >= deleteX && mouseX <= deleteX + 18 &&
+                mouseY >= scrolledY && mouseY <= scrolledY + 18 &&
+                scrolledY > guiTop + 16 && scrolledY < guiTop + 189;
+        if (deleteHovered)
+            graphics.fill(0, 0, 18, 18, 0x22000000);
+        AllIcons.I_TRASH.render(graphics, 1, 1);
+        ms.popPose();
     }
 
     @Override
@@ -167,6 +194,15 @@ public class SmartDisplayLinkSelectionScreen extends AbstractSimiScreen {
             double cardY = startY + i * (CARD_HEADER + 4) - scrollVal;
 
             if (cardY + CARD_HEADER < guiTop + 16 || cardY > guiTop + 189) continue;
+
+            double deleteX = startX + CARD_WIDTH - 45;
+            double deleteY = cardY + 4;
+            if (mouseX >= deleteX && mouseX <= deleteX + 18 &&
+                    mouseY >= deleteY && mouseY <= deleteY + 18) {
+                CatnipServices.NETWORK.sendToServer(SmartDisplayLinkEditPacket.delete(be.getBlockPos(), i));
+                be.connections.remove(i);
+                return true;
+            }
 
             if (mouseX >= startX && mouseX <= startX + CARD_WIDTH &&
                     mouseY >= cardY && mouseY <= cardY + CARD_HEADER) {
