@@ -200,7 +200,6 @@ public class SmartDisplayLinkSelectionScreen extends AbstractSimiScreen {
             if (mouseX >= deleteX && mouseX <= deleteX + 18 &&
                     mouseY >= deleteY && mouseY <= deleteY + 18) {
                 CatnipServices.NETWORK.sendToServer(SmartDisplayLinkEditPacket.delete(be.getBlockPos(), i));
-                be.connections.remove(i);
                 return true;
             }
 

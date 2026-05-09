@@ -1,6 +1,7 @@
 package dev.xhyrom.beamline.network;
 
 import com.simibubi.create.foundation.networking.BlockEntityConfigurationPacket;
+import com.simibubi.create.foundation.utility.AdventureUtil;
 import dev.xhyrom.beamline.block.entity.SmartDisplayLinkBlockEntity;
 import dev.xhyrom.beamline.registry.Packets;
 import io.netty.buffer.ByteBuf;
@@ -11,6 +12,8 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 
 public class SmartDisplayLinkEditPacket extends BlockEntityConfigurationPacket<SmartDisplayLinkBlockEntity> {
     public static final String ADD_TARGET = "add_target";
@@ -53,6 +56,30 @@ public class SmartDisplayLinkEditPacket extends BlockEntityConfigurationPacket<S
 
     public static SmartDisplayLinkEditPacket restoreLast(BlockPos linkPos) {
         return new SmartDisplayLinkEditPacket(linkPos, RESTORE_LAST, -1, new CompoundTag());
+    }
+
+    @Override
+    public void handle(ServerPlayer player) {
+        if (player == null || player.isSpectator() || AdventureUtil.isAdventure(player))
+            return;
+
+        Level world = player.level();
+        if (!world.isLoaded(this.pos))
+            return;
+
+        if (!this.pos.closerThan(player.blockPosition(), maxRange()))
+            return;
+
+        BlockEntity blockEntity = world.getBlockEntity(this.pos);
+        if (!(blockEntity instanceof SmartDisplayLinkBlockEntity smartDisplayLink))
+            return;
+
+        applySettings(player, smartDisplayLink);
+        if (!causeUpdate())
+            return;
+
+        smartDisplayLink.sendData();
+        smartDisplayLink.setChanged();
     }
 
     @Override
