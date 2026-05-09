@@ -239,7 +239,7 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
             if (!(tag instanceof CompoundTag connectionTag))
                 continue;
 
-            ResourceLocation targetDimension = readTargetDimension(connectionTag, currentDimension);
+            ResourceLocation targetDimension = readTargetDimension(connectionTag);
             BlockPos targetPos = resolveClipboardTarget(connectionTag, targetDimension, currentDimension);
             if (!level.isLoaded(targetPos) || DisplayTarget.get(level, targetPos) == null)
                 continue;
@@ -350,7 +350,7 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
                 continue;
 
             BlockPos offset = NbtUtils.readBlockPos(connectionTag, "TargetOffset").orElse(BlockPos.ZERO);
-            ResourceLocation targetDimension = readTargetDimension(connectionTag, currentDimension);
+            ResourceLocation targetDimension = readTargetDimension(connectionTag);
 
             DisplayTarget target = null;
             if (clientPacket && connectionTag.contains("TargetType"))
@@ -378,17 +378,17 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
         }
     }
 
-    private static ResourceLocation readTargetDimension(CompoundTag tag, @Nullable ResourceLocation fallback) {
+    private static @Nullable ResourceLocation readTargetDimension(CompoundTag tag) {
         if (tag.contains("TargetDimension")) {
             ResourceLocation parsed = ResourceLocation.tryParse(tag.getString("TargetDimension"));
             if (parsed != null)
                 return parsed;
         }
-        return fallback == null ? ResourceLocation.withDefaultNamespace("overworld") : fallback;
+        return null;
     }
 
-    private BlockPos resolveClipboardTarget(CompoundTag tag, ResourceLocation targetDimension, ResourceLocation currentDimension) {
-        if (targetDimension.equals(currentDimension)) {
+    private BlockPos resolveClipboardTarget(CompoundTag tag, @Nullable ResourceLocation targetDimension, ResourceLocation currentDimension) {
+        if (targetDimension == null || targetDimension.equals(currentDimension)) {
             BlockPos absoluteTarget = NbtUtils.readBlockPos(tag, "TargetPos").orElse(null);
             if (absoluteTarget != null && level != null && level.isLoaded(absoluteTarget) && DisplayTarget.get(level, absoluteTarget) != null)
                 return absoluteTarget;
@@ -397,10 +397,10 @@ public class SmartDisplayLinkBlockEntity extends LinkWithBulbBlockEntity impleme
         return worldPosition.offset(NbtUtils.readBlockPos(tag, "TargetOffset").orElse(BlockPos.ZERO));
     }
 
-    private ResourceLocation readConnectionDimension(LinkConnection connection) {
+    private @Nullable ResourceLocation readConnectionDimension(LinkConnection connection) {
         if (connection.targetDimension != null)
             return connection.targetDimension;
-        return level == null ? ResourceLocation.withDefaultNamespace("overworld") : level.dimension().location();
+        return level == null ? null : level.dimension().location();
     }
 
     private void pushHistory() {
